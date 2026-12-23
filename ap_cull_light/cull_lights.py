@@ -95,7 +95,7 @@ def reject_image(
             ap_common.move_file(
                 from_file=str(filepath), to_file=str(dest_path), debug=debug
             )
-            logger.debug(f"Rejected: {relative_path}")
+            logger.info(f"Rejected: {relative_path}")
         except OSError as e:
             error_msg = f"Failed to move file {relative_path}: {e}"
             logger.error(error_msg)
@@ -185,10 +185,9 @@ def cull_lights(
     for filename, metadata in data.items():
         # Skip files matching skip pattern
         if skip_pattern and skip_pattern.search(filename):
-            if debug:
-                logger.debug(
-                    f"Skipping {filename} (matches pattern: {skip_pattern.pattern})"
-                )
+            logger.debug(
+                f"Skipping {filename} (matches pattern: {skip_pattern.pattern})"
+            )
             continue
 
         # Get directory path (use resolved path for consistent grouping)
@@ -198,10 +197,9 @@ def cull_lights(
             data_groups[directory] = []
         data_groups[directory].append(metadata)
 
-    if debug:
-        logger.debug(f"Found {len(data_groups)} directory groups")
-        for dir_path, files in data_groups.items():
-            logger.debug(f"  {dir_path}: {len(files)} files")
+    logger.debug(f"Found {len(data_groups)} directory groups")
+    for dir_path, files in data_groups.items():
+        logger.debug(f"{dir_path}: {len(files)} files")
 
     # Evaluate rejections for all directory groups with progress
     rejection_decisions: List[Tuple[str, List[Tuple[str, List[str]]], int, int]] = []
@@ -229,14 +227,13 @@ def cull_lights(
                             should_reject = True
                             reasons.append(f"HFR={hfr_float} > {max_hfr}")
                     except (ValueError, TypeError):
-                        if debug:
-                            filename_for_log = metadata.get(
-                                NORMALIZED_HEADER_FILENAME, "unknown"
-                            )
-                            logger.warning(
-                                f"Skipping HFR check for {filename_for_log}: "
-                                f"non-numeric HFR value '{hfr_value}'"
-                            )
+                        filename_for_log = metadata.get(
+                            NORMALIZED_HEADER_FILENAME, "unknown"
+                        )
+                        logger.warning(
+                            f"Skipping HFR check for {filename_for_log}: "
+                            f"non-numeric HFR value '{hfr_value}'"
+                        )
 
             # Check RMS threshold
             if max_rms is not None:
@@ -248,23 +245,23 @@ def cull_lights(
                             should_reject = True
                             reasons.append(f"RMS={rms_float} > {max_rms} arcsec")
                     except (ValueError, TypeError):
-                        if debug:
-                            filename_for_log = metadata.get(
-                                NORMALIZED_HEADER_FILENAME, "unknown"
-                            )
-                            logger.warning(
-                                f"Skipping RMS check for {filename_for_log}: "
-                                f"non-numeric RMS value '{rms_value}'"
-                            )
+                        filename_for_log = metadata.get(
+                            NORMALIZED_HEADER_FILENAME, "unknown"
+                        )
+                        logger.warning(
+                            f"Skipping RMS check for {filename_for_log}: "
+                            f"non-numeric RMS value '{rms_value}'"
+                        )
 
             if should_reject:
-                count_reject += 1
                 filename = metadata.get(NORMALIZED_HEADER_FILENAME)
                 if filename is None:
                     logger.warning(
-                        "Metadata missing 'filename' field, skipping rejection"
+                        f"Metadata missing 'filename' field in {directory},"
+                        " skipping rejection"
                     )
                     continue
+                count_reject += 1
                 rejected_files.append((filename, reasons))
 
         # Store rejection decision for later processing
@@ -280,7 +277,10 @@ def cull_lights(
     report: List[Dict[str, Any]] = []
 
     for directory, rejected_files, count_reject, count_total in rejection_decisions:
-        dir_short = directory.replace(source_dir, "").lstrip(os.sep)
+        try:
+            dir_short = str(Path(directory).relative_to(Path(source_dir).resolve()))
+        except ValueError:
+            dir_short = directory
         rejection_percent = 100 * count_reject / count_total
         auto = auto_yes_percent >= 0 and rejection_percent < auto_yes_percent
         report.append(
@@ -325,16 +325,24 @@ def cull_lights(
 
     # Move rejected files with progress
     if files_to_reject:
+        moved = 0
         for filepath in progress_iter(
             files_to_reject, desc="Rejecting files", unit="files", enabled=not quiet
         ):
-            reject_image(
-                filepath=filepath,
-                reject_dir=reject_dir,
-                source_dir=source_dir,
-                dryrun=dryrun,
-                debug=debug,
-            )
+            try:
+                reject_image(
+                    filepath=filepath,
+                    reject_dir=reject_dir,
+                    source_dir=source_dir,
+                    dryrun=dryrun,
+                    debug=debug,
+                )
+            except Exception:
+                logger.error(
+                    f"Failed on {filepath}: {moved} of {len(files_to_reject)} moved"
+                )
+                raise
+            moved += 1
 
     # Print formatted summary table
     if rejection_summary:
@@ -397,6 +405,9 @@ def cull_lights(
         print("=" * 80)
     elif overall_count_total > 0:
         print(f"\nNo files rejected (0 of {overall_count_total})")
+
+    if overall_count_total == 0:
+        logger.warning(f"No light frames found under {source_dir}")
 
     print(f"\nDone with: {source_dir}")
 
