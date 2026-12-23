@@ -3,6 +3,7 @@ Regression tests for the deep-review fixes in ap_cull_light.cull_lights.
 """
 
 import json
+import re
 from unittest.mock import patch
 
 import pytest
@@ -93,3 +94,31 @@ def test_mid_batch_failure_reports_progress(mock_reject, mock_meta, tmp_path):
                 auto_yes_percent=101,
             )
     assert "1 of 2 moved" in str(mock_logger.error.call_args)
+
+
+@patch("ap_common.get_filtered_metadata")
+def test_zero_light_frames_warns_in_report_only(mock_meta, tmp_path):
+    mock_meta.return_value = {}
+    with patch("ap_cull_light.cull_lights.logger") as mock_logger:
+        cull_lights.cull_lights(
+            source_dir=str(tmp_path / "source"),
+            reject_dir=str(tmp_path / "reject"),
+            max_hfr=2.5,
+            report_only_file=str(tmp_path / "report.json"),
+        )
+    assert "No light frames found" in str(mock_logger.warning.call_args)
+
+
+@patch("ap_common.get_filtered_metadata")
+def test_all_frames_skipped_warns_with_skip_message(mock_meta, tmp_path):
+    mock_meta.return_value = _meta(tmp_path, ["a.fits"])
+    with patch("ap_cull_light.cull_lights.logger") as mock_logger:
+        cull_lights.cull_lights(
+            source_dir=str(tmp_path / "source"),
+            reject_dir=str(tmp_path / "reject"),
+            max_hfr=2.5,
+            skip_pattern=re.compile("a"),
+        )
+    msg = str(mock_logger.warning.call_args)
+    assert "skipped by --skip-regex" in msg
+    assert "No light frames found" not in msg

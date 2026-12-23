@@ -197,6 +197,14 @@ def cull_lights(
             data_groups[directory] = []
         data_groups[directory].append(metadata)
 
+    if not data:
+        logger.warning(f"No light frames found under {source_dir}")
+    elif not data_groups:
+        logger.warning(
+            f"All {len(data)} light frames under {source_dir} "
+            "were skipped by --skip-regex"
+        )
+
     logger.debug(f"Found {len(data_groups)} directory groups")
     for dir_path, files in data_groups.items():
         logger.debug(f"{dir_path}: {len(files)} files")
@@ -405,9 +413,6 @@ def cull_lights(
         print("=" * 80)
     elif overall_count_total > 0:
         print(f"\nNo files rejected (0 of {overall_count_total})")
-
-    if overall_count_total == 0:
-        logger.warning(f"No light frames found under {source_dir}")
 
     print(f"\nDone with: {source_dir}")
 
